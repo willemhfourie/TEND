@@ -994,7 +994,7 @@ function renderPlants(loc) {
   const title = loc === 'indoor' ? 'Indoor' : 'Outdoor';
   let html = `<div class="top"><div><h1 class="page">${title}</h1><p class="sub">${ps.length ? `${ps.length} ${ps.length === 1 ? 'plant' : 'plants'}. The ring fills as this week’s watering, feeding and leaf cleaning get done.` : ''}</p></div><button class="btn small" data-act="add" data-loc="${loc}">${ico('plus')}Add</button></div>`;
   if (!ps.length) {
-    return html + `<div class="empty"><p class="page">No ${loc} plants yet.</p><p class="sub">${loc === 'indoor' ? 'Take a photo of a pot plant to add it.' : 'Add trees, beds, pots on the patio and your lawn. A photo of each is enough.'}</p><div class="actions"><button class="btn" data-act="add" data-loc="${loc}">${ico('cam')}Take a photo</button></div></div>`;
+    return html + `<div class="empty"><p class="page">No ${loc} plants yet.</p><p class="sub">${loc === 'indoor' ? 'Pick your plant from the guide, or add your own.' : 'Add trees, beds, patio pots and your lawn. Pick from the guide, or add your own.'}</p><div class="actions"><button class="btn" data-act="add" data-loc="${loc}">${ico('plus')}Add a plant</button></div></div>`;
   }
   const spots = [...new Set(ps.map(p => p.spot || ''))].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
   for (const sp of spots) {
@@ -1134,6 +1134,190 @@ function renderSheet() {
 const closeBtn = (label = 'Close') => `<button class="iconbtn" data-act="close" aria-label="${label}">${ico('x')}</button>`;
 const seg = (key, val, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button type="button" data-act="set" data-k="${key}" data-v="${v}" aria-pressed="${String(val) === String(v)}">${l}</button>`).join('')}</div>`;
 
+/* ---------- built-in plant guide ---------- */
+// One care template per kind of plant, then one line per plant:
+// name | other names | botanical name | template | water every (warm/cool days) | pets: T toxic, N not toxic, blank unknown | about | watch out for
+const FEED_LEAF = 'Balanced liquid houseplant feed at half strength', FEED_FLOWER = 'Liquid feed for flowering plants (high in potassium) at half strength';
+const CARE = {
+  leafy:{cat:'houseplant', dry:'top 3-5 cm of soil feels dry', feed:28, clean:30, prune:60, repot:730, food:FEED_LEAF, soil:'Chunky, free-draining mix: potting soil with about 30% orchid bark and perlite', light:'Bright spot near a window, out of harsh midday sun', trim:'Cut yellow or damaged leaves at the base. Shorten leggy stems just above a leaf joint.'},
+  tree:{cat:'indoor tree', dry:'top 3-5 cm of soil feels dry', feed:28, clean:30, prune:120, repot:730, food:FEED_LEAF, soil:'Good potting soil with about 20% perlite', light:'Bright light close to a window. Avoid moving it around', trim:'Remove dead leaves and shorten long branches in spring. Wear gloves if it leaks sap.'},
+  moist:{cat:'houseplant', dry:'top 2 cm of soil feels dry', feed:28, clean:30, prune:45, repot:540, food:FEED_LEAF, soil:'Light, airy mix that holds moisture: potting soil with perlite and coco coir', light:'Medium to bright light, no direct sun', trim:'Cut fully brown or yellow leaves off at the base.'},
+  fern:{cat:'fern', dry:'surface of the soil just starts to dry', feed:42, clean:0, prune:45, repot:540, food:FEED_LEAF, soil:'Peat-free potting mix with coco coir, moist but not soggy', light:'Soft, indirect light. A bright bathroom is ideal', trim:'Snip brown fronds off at the base.'},
+  trail:{cat:'houseplant', dry:'top half of the soil feels dry', feed:28, clean:0, prune:60, repot:730, food:FEED_LEAF, soil:'Free-draining mix: potting soil with plenty of perlite or bark', light:'Bright, indirect light', trim:'Pinch back long, bare stems to keep it full.'},
+  tough:{cat:'houseplant', dry:'soil is dry all the way down', feed:42, clean:45, prune:120, repot:900, food:FEED_LEAF, soil:'Free-draining mix: cactus soil, or potting soil with a third perlite', light:'Anything from fairly low light to bright, indirect light', trim:'Cut damaged leaves off at soil level.'},
+  succ:{cat:'succulent', dry:'soil has dried out completely', feed:42, clean:0, prune:90, repot:730, food:'Cactus and succulent feed at half strength', soil:'Cactus and succulent mix, or potting soil with half grit or perlite', light:'As much light as you can give it, with some direct sun', trim:'Pull off shrivelled lower leaves and trim stretched stems.'},
+  cactus:{cat:'cactus', dry:'soil has been completely dry for a few days', feed:42, clean:0, prune:0, repot:1095, food:'Cactus and succulent feed at half strength', soil:'Gritty cactus mix', light:'Your sunniest windowsill', trim:''},
+  palm:{cat:'palm', dry:'top 3 cm of soil feels dry', feed:28, clean:30, prune:60, repot:900, food:'Palm feed, or balanced liquid feed at half strength', soil:'Good potting soil with about 25% perlite or coarse sand', light:'Bright, indirect light', trim:'Cut off only fully brown fronds. Never cut the growing tip, or that stem stops growing.'},
+  orchid:{cat:'orchid', dry:'roots look silvery and the bark is nearly dry', feed:21, clean:45, prune:90, repot:730, food:'Orchid feed at the strength on the label', soil:'Orchid bark, never normal potting soil', light:'Bright light without direct sun', trim:'When the flowers are finished, cut the stem just above a joint, or at the base if it has gone brown.'},
+  flower:{cat:'flowering plant', dry:'top 2 cm of soil feels dry', feed:21, clean:0, prune:30, repot:540, food:FEED_FLOWER, soil:'Light, free-draining potting soil', light:'Bright, indirect light', trim:'Remove finished flowers and yellow leaves.'},
+  herb:{cat:'herb', dry:'top 1-2 cm of soil feels dry', feed:28, clean:0, prune:14, repot:365, food:'Balanced liquid feed at half strength', soil:'Potting soil that drains well', light:'At least 5 hours of sun a day', trim:'Pick often, cutting just above a pair of leaves. Pinch off flower buds.'},
+  dryherb:{cat:'herb', dry:'top 4 cm of soil feels dry', feed:60, clean:0, prune:60, repot:730, food:'Balanced liquid feed at half strength', soil:'Gritty, very free-draining mix', light:'Full sun', trim:'Trim lightly after flowering. Don’t cut into old bare wood.'},
+  patio:{cat:'patio plant', dry:'top 2-3 cm of soil feels dry', feed:21, clean:0, prune:30, repot:730, food:FEED_FLOWER, soil:'Good quality potting soil with some compost', light:'Outdoors or a very sunny spot', trim:'Take off finished flowers and dead stems.'}
+};
+const GUIDE = `
+Monstera|swiss cheese plant, delicious monster|Monstera deliciosa|leafy|7/14|T|Big leaves that split as the plant matures. Give it a moss pole to climb.|Yellow leaves usually mean too much water. Leaves without splits mean too little light.
+Monstera adansonii|monkey mask, swiss cheese vine|Monstera adansonii|leafy|7/12|T|Fast climbing or trailing vine with holes in its leaves.|Crispy edges mean dry air or dry soil.
+Mini monstera|ginny philodendron|Rhaphidophora tetrasperma|leafy|7/12|T|Quick climber with small split leaves. Needs a pole or strings.|Droops when thirsty and yellows when too wet.
+Golden pothos|devil’s ivy, money plant, epipremnum|Epipremnum aureum|leafy|7/14|T|One of the easiest houseplants. Trails or climbs, and copes with lower light.|Lets you know by drooping slightly when it wants water.
+Marble Queen pothos|variegated pothos, njoy, snow queen|Epipremnum aureum ‘Marble Queen’|leafy|8/14|T|A creamy variegated pothos that grows more slowly than the green one.|Loses its white markings in low light.
+Satin pothos|silver pothos, scindapsus|Scindapsus pictus|leafy|8/14|T|Trailing plant with velvety, silver-splashed leaves.|Leaves curl when it’s thirsty.
+Heartleaf philodendron|sweetheart plant, scandens, brasil|Philodendron hederaceum|leafy|7/14|T|Easy trailing plant with heart-shaped leaves.|Long gaps between leaves mean it wants more light.
+Tree philodendron|selloum, hope, split leaf philodendron, xanadu|Thaumatophyllum bipinnatifidum|leafy|7/14|T|Large, deeply cut leaves on a wide plant. Needs space.|Pale, stretched stems mean too little light.
+Philodendron Birkin|white striped philodendron|Philodendron ‘Birkin’|leafy|7/12|T|Compact plant with fine white stripes on dark leaves.|Stripes fade in low light.
+Pink Princess philodendron|ppp|Philodendron erubescens ‘Pink Princess’|leafy|7/12|T|Climber with dark leaves splashed with pink.|Needs bright light to stay pink. Cut back to a pink leaf if it turns all green.
+Philodendron (other)|red emerald, imperial green, congo|Philodendron|leafy|7/14|T|General plan for any other philodendron.|Too much water is the most common problem.
+Arrowhead plant|syngonium, goosefoot|Syngonium podophyllum|leafy|6/10|T|Arrow-shaped leaves, bushy when young and climbing later.|Pinch it back to stop it getting leggy.
+ZZ plant|zanzibar gem, zamioculcas, raven|Zamioculcas zamiifolia|tough|14/30|T|Almost indestructible. Stores water in its thick roots.|Overwatering is the main way to kill it. If in doubt, wait.
+Snake plant|mother-in-law’s tongue, sansevieria, laurentii|Dracaena trifasciata|tough|14/30|T|Upright leaves, very forgiving, and fine in lower light.|Soft, mushy leaves mean too much water. Keep water out of the centre.
+Spider plant|hen and chickens, chlorophytum|Chlorophytum comosum|leafy|7/12|N|Easy arching plant that makes baby plants on long stems.|Brown tips often come from tap water or dry air.
+Peace lily|spathiphyllum|Spathiphyllum|moist|5/9|T|White flowers and glossy leaves. Copes with lower light.|Flops dramatically when thirsty, then recovers after watering.
+Chinese evergreen|aglaonema|Aglaonema|leafy|8/14|T|Patterned leaves in green, silver or pink. Slow and easy.|Dislikes cold draughts.
+Dumb cane|dieffenbachia, leopard lily|Dieffenbachia seguine|leafy|7/12|T|Large, speckled leaves on thick canes.|The sap irritates skin and mouths. Wear gloves when cutting it.
+Alocasia|elephant ear, polly, african mask, zebrina|Alocasia|moist|6/12|T|Striking, arrow-shaped leaves with bold veins.|May drop its leaves in winter and regrow in spring. Water very little while it rests. Check for spider mites.
+Caladium|angel wings, heart of jesus|Caladium|moist|4/21|T|Thin, colourful leaves in spring and summer.|Dies back in winter. Keep it nearly dry until new growth appears.
+Anthurium|flamingo flower|Anthurium andraeanum|leafy|6/10|T|Glossy red, pink or white blooms that last for weeks.|Few flowers usually means too little light.
+Calathea|zebra calathea, rattlesnake plant, orbifolia, medallion|Goeppertia|moist|4/8|N|Patterned leaves that fold up at night. Likes humid air.|Crispy edges come from dry air or hard tap water. Use filtered or rain water if you can.
+Peacock plant|calathea makoyana|Goeppertia makoyana|moist|4/8|N|Feather-patterned leaves with purple undersides.|Crispy edges come from dry air or hard tap water.
+Prayer plant|maranta, red vein maranta|Maranta leuconeura|moist|5/9|N|Low plant with red veins. Its leaves fold up at night.|Keep it out of direct sun, which fades the leaves.
+Stromanthe Triostar|stromanthe|Stromanthe thalia ‘Triostar’|moist|4/8||Pink, cream and green leaves. Likes humid air.|Dry air causes brown edges.
+Rubber plant|rubber tree, tineke, burgundy, robusta|Ficus elastica|tree|7/14|T|Thick, glossy leaves on an upright plant.|Drops leaves when moved, cold or overwatered.
+Fiddle leaf fig|ficus lyrata|Ficus lyrata|tree|7/14|T|Tall plant with large, violin-shaped leaves.|Likes routine. Brown spots often mean too much water.
+Audrey ficus|bengal fig, banyan|Ficus benghalensis ‘Audrey’|tree|7/14|T|Velvety green leaves and a pale trunk. Easier than a fiddle leaf fig.|Drops leaves after a sudden change of place.
+Weeping fig|ficus benjamina|Ficus benjamina|tree|7/14|T|Small tree with fine, glossy leaves.|Sheds leaves when moved. Wait it out and keep watering steady.
+Ficus bonsai|ginseng ficus, bonsai|Ficus microcarpa|tree|4/7|T|Small tree with thick, visible roots.|Its small pot dries out quickly, so check it often.
+Money tree|pachira, guiana chestnut|Pachira aquatica|tree|8/14|N|Often sold with a braided trunk. Easygoing.|A soft trunk means root rot.
+Dragon tree|dracaena marginata|Dracaena marginata|tree|10/18|T|Spiky leaves on thin trunks. Very forgiving.|Brown tips often come from fluoride in tap water.
+Corn plant|mass cane, happy plant|Dracaena fragrans|tree|10/18|T|Wide, arching leaves on thick canes. Fine in medium light.|Brown tips often come from tap water or dry air.
+Yucca|spineless yucca|Yucca elephantipes|tree|12/24|T|Sword-shaped leaves on thick trunks. Loves sun.|Too much water rots the trunk.
+Umbrella plant|schefflera, umbrella tree|Schefflera arboricola|tree|7/14|T|Bushy plant with leaves like little umbrellas.|Drops leaves in cold draughts or wet soil.
+Bird of paradise|strelitzia, crane flower|Strelitzia|tree|6/12|T|Big, banana-like leaves. Wants lots of light.|Splits in the leaves are normal.
+Norfolk pine|araucaria|Araucaria heterophylla|tree|7/12|T|Soft, layered branches like a small Christmas tree.|Lower branches brown and drop if it dries out.
+Ming aralia|polyscias|Polyscias fruticosa|tree|7/12|T|Feathery, bonsai-like plant.|Drops leaves when moved or cold.
+Fatsia|japanese aralia, castor oil plant|Fatsia japonica|leafy|6/10|N|Large, hand-shaped leaves. Prefers a cool room.|Leaves yellow in hot, dry rooms.
+Croton|codiaeum|Codiaeum variegatum|tree|5/9|T|Bright yellow, orange and red leaves.|Needs strong light to keep its colour. Drops leaves after a move.
+Ti plant|cordyline, cabbage palm|Cordyline fruticosa|leafy|6/10|T|Upright plant with pink, red or green leaves.|Brown tips often come from fluoride in tap water.
+Lucky bamboo|ribbon plant|Dracaena sanderiana|leafy|7/10|T|Usually grown in water or damp pebbles. It’s not a real bamboo.|Yellow stems don’t recover, so remove them before they spoil the rest.
+Cast iron plant|aspidistra|Aspidistra elatior|tough|10/18|N|Copes with shade, dust and forgetful owners.|Direct sun bleaches the leaves.
+Parlour palm|parlor palm, chamaedorea|Chamaedorea elegans|palm|7/12|N|Small, soft palm that copes with lower light.|Brown tips mean dry air or dry soil.
+Areca palm|butterfly palm, golden cane palm|Dypsis lutescens|palm|6/10|N|Full, feathery palm that likes bright light.|Brown tips often come from tap water or dry air.
+Kentia palm|howea|Howea forsteriana|palm|8/14|N|Tall, elegant and slow growing. Copes with lower light.|Dislikes having its roots disturbed.
+Bamboo palm|reed palm|Chamaedorea seifrizii|palm|6/10|N|Clumping palm with thin, cane-like stems.|Check for spider mites in dry rooms.
+Ponytail palm|elephant’s foot, beaucarnea|Beaucarnea recurvata|succ|14/30|N|Stores water in its swollen base. Loves sun.|A soft base means too much water.
+Sago palm|cycad, cycas|Cycas revoluta|palm|10/21|T|Stiff, dark fronds from a woody base. Very slow.|Extremely poisonous to pets, especially the seeds. Don’t keep it where a pet can reach it.
+Boston fern|sword fern, nephrolepis|Nephrolepis exaltata|fern|3/6|N|Full, arching fern that loves humid air.|Dry soil makes it shed leaves quickly.
+Bird’s nest fern|asplenium|Asplenium nidus|fern|5/9|N|Wavy, bright green fronds from a central nest.|Water the soil, not the centre.
+Maidenhair fern|adiantum|Adiantum|fern|2/4|N|Delicate and lovely, but fussy.|Never let it dry out. If it crisps up, cut it back and keep it damp.
+Staghorn fern|elkhorn, platycerium|Platycerium bifurcatum|fern|7/14|N|Antler-shaped fronds, often mounted on wood. Soak the mount, then let it dry.|Leave the brown shield at the base. It’s part of the plant.
+Blue star fern|phlebodium|Phlebodium aureum|fern|5/9||Blue-green fern that’s easier than most.|Don’t water into the fuzzy surface roots.
+Asparagus fern|foxtail fern, sprengeri|Asparagus setaceus|fern|5/9|T|Feathery and tough, although it isn’t a true fern.|Has small thorns. The berries are toxic.
+English ivy|hedera|Hedera helix|trail|6/10|T|Trailing or climbing plant that likes a cool, bright spot.|Check for spider mites in warm, dry rooms.
+Grape ivy|cissus|Cissus alata|trail|7/12|N|Easy climbing or hanging plant.|Yellow leaves mean too much water.
+Swedish ivy|creeping charlie, plectranthus|Plectranthus verticillatus|trail|6/10|N|Fast, glossy trailing plant.|Pinch the tips often to keep it full.
+Tradescantia|wandering dude, inch plant, zebrina, nanouk|Tradescantia|trail|6/10|T|Fast trailing plant with purple, pink or striped leaves.|The sap can irritate skin and pets.
+Peperomia|baby rubber plant, watermelon peperomia, radiator plant|Peperomia|trail|9/16|N|Small, neat plants with thick leaves.|Soggy soil rots the stems.
+String of turtles||Peperomia prostrata|trail|7/14|N|Tiny trailing leaves patterned like turtle shells.|Rots easily if kept wet.
+Chinese money plant|pilea, pancake plant, ufo plant|Pilea peperomioides|trail|7/12|N|Round leaves on long stalks. Makes lots of babies.|Turn it every week so it grows evenly.
+Hoya|wax plant, sweetheart hoya, porcelain flower|Hoya|trail|10/21|N|Thick, waxy leaves and scented star-shaped flowers.|Don’t cut the old flower stalks. It blooms on them again.
+Lipstick plant|aeschynanthus|Aeschynanthus radicans|trail|6/10|N|Hanging plant with bright red, tube-shaped flowers.|Needs bright light to bloom.
+Nerve plant|fittonia, mosaic plant|Fittonia albivenis|moist|3/5|N|Small leaves with bright veins. Good in a terrarium.|Collapses when dry, then recovers once watered.
+Polka dot plant|hypoestes|Hypoestes phyllostachya|moist|4/7|N|Small plant with pink, red or white spots.|Pinch the tips to stop it getting leggy.
+Coleus|painted nettle|Coleus scutellarioides|moist|3/6|T|Very colourful leaves and fast growth.|Pinch off flowers to keep the leaves bright.
+Purple shamrock|oxalis, false shamrock, love plant|Oxalis triangularis|flower|6/14|T|Purple leaves that open and close with the light.|May die back for a rest. Keep it nearly dry until it regrows.
+String of pearls|senecio rowleyanus|Curio rowleyanus|succ|12/24|T|Hanging stems of round, bead-like leaves.|Shrivelled pearls mean thirsty. Mushy ones mean too wet.
+String of hearts|chain of hearts, rosary vine|Ceropegia woodii|succ|12/24||Fine trailing stems with heart-shaped leaves.|Let it dry out well between waterings.
+Aloe vera|aloe|Aloe vera|succ|14/30|T|Easy succulent with thick, gel-filled leaves.|Thin, curled leaves mean thirsty. Soft, brown ones mean too wet.
+Haworthia|zebra plant, zebra haworthia, pearl plant|Haworthiopsis attenuata|succ|12/28|N|Small, striped succulent that’s happy on a windowsill.|Hot midday sun turns it red or brown.
+Echeveria|hens and chicks, rosette succulent|Echeveria|succ|12/28|N|Rosettes in blue, green or pink. Loves sun.|Stretches in low light. Keep water off the leaves.
+Jade plant|money plant, crassula, friendship tree|Crassula ovata|succ|14/28|T|Long-lived, tree-like succulent.|Wrinkled leaves mean thirsty. Dropping, soft leaves mean too wet.
+Spekboom|elephant bush, porkbush, dwarf jade|Portulacaria afra|succ|12/28|N|Tough South African succulent with small round leaves. Loves sun.|Drops leaves if it stays wet.
+Kalanchoe|flaming katy, widow’s thrill|Kalanchoe blossfeldiana|succ|10/21|T|Clusters of long-lasting bright flowers.|Cut off finished flowers to encourage more.
+Burro’s tail|donkey’s tail|Sedum morganianum|succ|14/28|N|Long hanging tails of plump leaves.|Leaves fall off when touched, so leave it in one place.
+Euphorbia (cactus-like)|african milk tree, candelabra, cowboy cactus|Euphorbia trigona|succ|14/30|T|Tall, spiny and upright. Looks like a cactus.|The milky sap burns skin and eyes. Wear gloves.
+Succulent (not sure which)|sedum, mixed succulents|Various species|succ|12/28||General plan for most succulents.|Too much water is the most common problem.
+Cactus|cacti, prickly pear, barrel cactus, bunny ears|Cactaceae|cactus|14/42||General plan for most desert cacti.|Keep it almost dry in winter. Handle with thick gloves.
+Christmas cactus|thanksgiving cactus, zygocactus|Schlumbergera|flower|8/12|N|Forest cactus that flowers in the cool season.|Don’t move it once buds form, or they drop.
+Moth orchid|orchid|Phalaenopsis|orchid|7/10|N|The most common indoor orchid. Blooms for months.|Never leave the roots standing in water.
+African violet|saintpaulia|Saintpaulia ionantha|flower|6/9|N|Small plant that can flower most of the year.|Water from below. Wet leaves get spots.
+Begonia|rex begonia, polka dot begonia, maculata|Begonia|flower|6/10|T|Grown for its patterned leaves or bright flowers.|Powdery white spots mean poor air flow. Keep the leaves dry.
+Cyclamen|persian violet|Cyclamen persicum|flower|14/4|T|Flowers in the cool months and likes a cool room.|Water from below. It rests in summer, when it needs very little water.
+Poinsettia|christmas star|Euphorbia pulcherrima|flower|5/8|T|Red, pink or cream leaves around Christmas.|Drops leaves in draughts or soggy soil. The sap can irritate skin.
+Bromeliad|guzmania, urn plant, aechmea, vriesea|Bromeliaceae|flower|7/12|N|Colourful centre that lasts for months. Keep a little fresh water in the cup.|The main plant fades after flowering, and babies take over.
+Air plant|tillandsia|Tillandsia|cactus|7/10|N|Grows without soil or a pot.|Rots if water sits between its leaves.
+Amaryllis|hippeastrum|Hippeastrum|flower|7/21|T|Huge flowers from a bulb.|After flowering, keep the leaves growing, then let the bulb rest nearly dry.
+Clivia|bush lily|Clivia miniata|flower|8/18|T|South African plant with orange flowers. Happy in shade.|Needs a cool, dryish winter to flower.
+Gardenia|cape jasmine|Gardenia jasminoides|flower|4/7|T|Glossy leaves and strongly scented white flowers.|Yellow leaves often mean the soil isn’t acidic enough. Buds drop when it’s moved.
+Venus flytrap|dionaea|Dionaea muscipula|fern|2/5|N|Catches insects with its snapping leaves. Rests in winter.|Tap water and fertiliser both harm it.
+Basil|sweet basil|Ocimum basilicum|herb|2/4|N|Loves warmth and sun.|Wilts fast when dry. Cold nights turn it black.
+Mint|spearmint, peppermint|Mentha|herb|2/5|T|Vigorous and thirsty. Keep it in its own pot.|Spreads everywhere if planted in a bed.
+Parsley|flat leaf parsley|Petroselinum crispum|herb|3/6|T|Pick the outer stems first.|Runs to seed in its second year, so start a new one.
+Coriander|cilantro, dhania|Coriandrum sativum|herb|3/5|N|Quick crop that prefers mild weather.|Runs to seed in heat. Sow a little every few weeks.
+Chives|garlic chives|Allium schoenoprasum|herb|4/8|T|Snip it 3 cm above the soil and it regrows.|Toxic to cats and dogs, like all onions.
+Rosemary||Salvia rosmarinus|dryherb|7/14|N|Woody Mediterranean herb. Loves sun and air.|Soggy soil kills it faster than drought.
+Thyme||Thymus vulgaris|dryherb|7/14|N|Low, tough herb for a sunny spot.|Goes woody. Replace it every 3 years or so.
+Oregano|marjoram, origanum|Origanum vulgare|dryherb|6/12|T|Easy, spreading herb with the best flavour in full sun.|Cut it back hard once a year.
+Lavender||Lavandula|dryherb|7/14|T|Scented purple flowers. Needs full sun and air.|Struggles indoors.
+Lemon tree|citrus, lime, orange, kumquat|Citrus|patio|4/8|T|Scented flowers and fruit. Needs the sunniest spot you have.|Yellow leaves often mean it needs citrus feed.
+Olive tree|olive|Olea europaea|patio|7/14||Silver leaves. Tough once settled, and needs full sun.|Doesn’t do well indoors for long.
+Rose|miniature rose, rose bush|Rosa|patio|3/7|N|Needs at least 6 hours of sun.|Watch for black spot and greenfly. Prune it at the end of winter.
+Hydrangea|christmas flower, mophead|Hydrangea macrophylla|patio|2/7|T|Big flower heads. Likes morning sun and afternoon shade.|Wilts in heat. Check before pruning, as many bloom on old stems.
+Geranium|pelargonium|Pelargonium|patio|5/12|T|Cheerful, tough and sun-loving.|Let the top of the soil dry out. Pinch off old flowers.
+Petunia||Petunia|patio|2/5|N|Non-stop summer flowers for pots and baskets.|Cut it back by half when it gets leggy.
+Fuchsia||Fuchsia|patio|3/7|N|Hanging, bell-shaped flowers. Likes cool shade.|Struggles in hot sun.
+Bougainvillea||Bougainvillea|patio|7/18||Masses of colour in full sun.|Flowers best when kept a little dry. Has sharp thorns.
+Agapanthus|african lily|Agapanthus|patio|7/14|T|South African plant with tall blue or white flowers.|Flowers best when a little crowded in its pot.
+Tomato|cherry tomato|Solanum lycopersicum|patio|2/4|T|Needs full sun, a stake and steady watering.|Uneven watering splits the fruit. The leaves and stems are the toxic part.
+Chilli|pepper, chili, capsicum|Capsicum annuum|patio|3/6||Sunny windowsill or patio plant with lots of fruit.|Drops flowers when too dry or too cold.
+Strawberry||Fragaria × ananassa|patio|2/5|N|Good in pots and hanging baskets.|Remove runners for more fruit.
+`.trim().split('\n').map(l => { const [name, alt, sp, kind, w, tox, about, watch] = l.split('|'); const [ww, wc] = w.split('/').map(Number); return {name, alt, sp, kind, ww, wc, tox, about, watch}; });
+const plainText = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f’‘']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const GUIDE_TOP = ['Monstera','Golden pothos','Snake plant','Peace lily','Spider plant','ZZ plant'];
+function typoGap(a, b) {
+  let prev = Array.from({length:b.length + 1}, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+function guideSearch(q) {
+  const ws = plainText(q).split(' ').filter(Boolean); if (!ws.length) return {hits:[], close:false};
+  const full = ws.join(' ');
+  const rows = GUIDE.map(g => ({g, name:plainText(g.name), alts:g.alt.split(',').map(plainText), all:plainText(`${g.name} ${g.alt} ${g.sp}`).split(' ')}));
+  const rank = x => x.name === full ? 0 : x.alts.includes(full) ? 1 : x.name.startsWith(full) ? 2 : x.alts.some(a => a.startsWith(full)) ? 3 : 4;
+  const sort = l => l.sort((a, b) => rank(a) - rank(b) || a.g.name.localeCompare(b.g.name)).map(x => x.g);
+  const hits = rows.filter(x => ws.every(w => x.all.some(a => a.startsWith(w))));
+  if (hits.length) return {hits:sort(hits), close:false};
+  // Nothing exact: forgive small spelling mistakes.
+  const near = rows.filter(x => ws.every(w => x.all.some(a => a.startsWith(w) || (w.length > 3 && typoGap(w, a) <= (w.length > 6 ? 2 : 1)))));
+  const gap = x => { const name = x.name.split(' '); return ws.reduce((n, w) => n + Math.min(...x.all.map(y => y.startsWith(w) ? 0 : typoGap(w, y))) + (name.some(y => y.startsWith(w) || typoGap(w, y) <= 2) ? 0 : 0.5), 0) + name.length / 100; };
+  return {hits:near.sort((a, b) => gap(a) - gap(b)).map(x => x.g), close:true};
+}
+function guidePlan(name) {
+  const g = GUIDE.find(x => x.name === name); if (!g) return null;
+  const c = CARE[g.kind], air = g.name === 'Air plant', trap = g.name === 'Venus flytrap';
+  const water = air ? 'Soak it in water for 20 minutes, shake it off, then let it dry upside down.'
+    : trap ? 'Keep about 1 cm of rain or distilled water in the saucer. Never use tap water.'
+    : g.name === 'Lucky bamboo' ? 'In water: replace it with fresh water and keep the roots covered. In soil: water when the top 2 cm is dry.'
+    : `Water when the ${c.dry}, until it runs out of the bottom. Then empty the saucer.`;
+  const tasks = [{type:'water', warmDays:g.ww, coolDays:g.wc, how:water},
+    {type:'feed', warmDays:trap ? 0 : c.feed, coolDays:0, how:trap ? 'Never feed it. It catches its own food.' : air ? 'Add a little air plant or orchid feed to the soaking water. Skip it in the cool season.' : `${c.food}, on damp soil. Skip it in the cool season.`}];
+  if (c.clean) tasks.push({type:'clean', warmDays:c.clean, coolDays:c.clean, how:'Wipe the leaves gently with a soft, damp cloth. No leaf-shine products.'});
+  if (c.prune) tasks.push({type:'prune', warmDays:c.prune, coolDays:0, how:trap ? 'Snip off traps that have gone black.' : c.trim});
+  if (!air) tasks.push({type:'refresh', warmDays:c.repot, coolDays:c.repot, how:'Repot in spring, one size up, when roots circle the pot or grow out of the bottom.'});
+  const warnings = [g.watch]; if (g.tox === 'T') warnings.push('Toxic if chewed. Keep it away from pets and small children.');
+  return {...normPlan({commonName:g.name, species:g.sp, confidence:'high', category:c.cat, summary:`${g.about}${g.tox === 'N' ? ' Listed as non-toxic to cats and dogs.' : ''}`, warnings, tasks,
+    light:trap ? 'Full sun' : air ? 'Bright, indirect light with good air flow' : c.light, pot:air ? '' : 'A pot with drainage holes, only a little wider than the roots.',
+    feed:{what:trap ? '' : air ? 'Air plant or orchid feed, well diluted' : c.food}, soil:{what:air ? '' : trap ? 'Carnivorous plant mix (peat and perlite, with no fertiliser)' : c.soil}}), guide:true};
+}
+function guideHTML() {
+  const q = draft.hint.trim(), row = g => `<li class="row"><button class="main" data-act="pickguide" data-v="${esc(g.name)}"><span class="txt"><span class="t">${esc(g.name)}</span><span class="s">${esc(g.alt ? g.alt.split(',').slice(0, 2).join(',') : g.sp)}</span></span></button>${ico('right')}</li>`;
+  const own = `<div class="actions"><button class="btn ghost wide" data-act="manual">${q ? `<span style="overflow:hidden;text-overflow:ellipsis">Add “${esc(q)}” myself</span>` : 'Add a plant myself'}</button></div>`;
+  if (!q) {
+    const list = draft.allGuide ? GUIDE.slice().sort((a, b) => a.name.localeCompare(b.name)) : GUIDE_TOP.map(n => GUIDE.find(g => g.name === n));
+    return `<h3 class="sec2">${draft.allGuide ? `All ${GUIDE.length} plants` : 'Popular'}</h3><ul class="rows">${list.map(row).join('')}</ul>${draft.allGuide ? '' : `<p><button class="link" data-act="allguide">Show all ${GUIDE.length} plants</button></p>`}<h3 class="sec2">Not in the guide?</h3>${own}`;
+  }
+  const {hits, close} = guideSearch(q);
+  if (!hits.length) return `<p class="note">“${esc(q)}” isn’t in the guide. You can still add it and choose how often to water and feed it.</p>${own}`;
+  return `${close ? '<h3 class="sec2">Did you mean</h3>' : ''}<ul class="rows"${close ? '' : ' style="margin-top:14px"'}>${hits.slice(0, 12).map(row).join('')}</ul><h3 class="sec2">None of these?</h3>${own}`;
+}
+
 /* add plant */
 function openAdd(loc) {
   draft = {step:1, loc, exposed:'yes', name:'', spot:'', hint:'', lastWater:'unknown', lastFeed:'unknown', shots:[], busy:false, error:'', result:null};
@@ -1157,8 +1341,10 @@ function renderAdd() {
     return `<div class="shead"><h2>New ${d.loc} plant</h2>${closeBtn()}</div>
     <div style="margin-bottom:16px">${seg('loc', d.loc, [['indoor','Indoor'],['outdoor','Outdoor']])}</div>
     ${d.loc === 'outdoor' ? `<div class="flabel">Does rain reach it?</div><div style="margin-bottom:16px">${seg('exposed', d.exposed, [['yes','Yes'],['no','No, it’s under cover']])}</div>` : ''}
-    <label class="drop">${ico('cam')}<span class="big">Take a photo</span><span class="muted small">Then fill in its care plan. Not sure what it is? Send the photo to Claude in a chat and ask what it is and how often to water and feed it.</span><input class="vh" type="file" accept="image/*" capture="environment" data-file="addshot"></label>
-    <p style="text-align:center"><button class="link" data-act="manual">Skip the photo</button></p>`;
+    ${d.shots.length ? shotsRow : `<label class="btn ghost wide" style="cursor:pointer">${ico('cam')}Take a photo<input class="vh" type="file" accept="image/*" capture="environment" data-file="addshot"></label>`}
+    <label class="f"><span>What plant is it?</span><input class="field" type="search" data-bind="hint" value="${esc(d.hint)}" placeholder="Type a name, for example Monstera" autocomplete="off" enterkeyhint="search"></label>
+    <div id="guide">${guideHTML()}</div>
+    <p class="small muted">Don’t know its name? Look it up with a photo in Google Lens, or ask Claude in a chat.</p>`;
   }
   if (d.step === 1) {
     let body;
@@ -1179,15 +1365,15 @@ function renderAdd() {
   }
   const r = d.result;
   return `<div class="shead"><button class="link" data-act="addback">Back</button>${closeBtn()}</div>
-    ${d.shots[0] ? `<img src="${d.shots[0].thumb}" alt="" class="thumb" style="width:96px;height:96px">` : ''}
+    ${d.shots[0] ? `<img src="${d.shots[0].thumb}" alt="" class="thumb" style="width:96px;height:96px">` : AI ? '' : `<label class="btn ghost small" style="cursor:pointer">${ico('cam')}Add a photo<input class="vh" type="file" accept="image/*" capture="environment" data-file="addshot"></label>`}
     <h1 class="page" style="margin-top:14px">${esc(d.name || r.commonName)}</h1>
     ${r.species ? `<p class="sp" style="font-size:22px;margin:4px 0 0">${esc(r.species)}</p>` : ''}
-    ${r.manual ? '' : `<div class="tags"><span class="tag">${r.confidence === 'high' ? 'Confident match' : r.confidence === 'low' ? 'Unsure match' : 'Likely match'}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>`}
+    ${r.manual ? '' : r.guide ? `<div class="tags"><span class="tag">From the plant guide</span><span class="tag">${esc(r.category)}</span></div>` : `<div class="tags"><span class="tag">${r.confidence === 'high' ? 'Confident match' : r.confidence === 'low' ? 'Unsure match' : 'Likely match'}</span>${r.category ? `<span class="tag">${esc(r.category)}</span>` : ''}</div>`}
     ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
     ${r.warnings.map(w => `<p class="note">${esc(w)}</p>`).join('')}
     ${d.busy ? busyRow('Checking again') : ''}
     ${d.error ? `<p class="note">${esc(d.error)}</p>` : ''}
-    ${r.manual || d.busy ? '' : `<div class="note line"><strong>${r.confidence === 'high' ? 'Not right?' : 'Not sure about this one.'}</strong> ${r.alternatives.length ? `It could also be ${r.alternatives.map(a => `<button class="link" data-act="alt" data-v="${esc(a)}">${esc(a)}</button>`).join(', ')}. Tap one to switch. ` : ''}A close-up of a leaf or flower usually settles it.<div class="actions" style="margin-bottom:0"><label class="btn ghost small" style="cursor:pointer">${ico('cam')}Add a close-up and check again<input class="vh" type="file" accept="image/*" capture="environment" data-file="reshot"></label></div></div>`}
+    ${r.manual || r.guide || d.busy ? '' : `<div class="note line"><strong>${r.confidence === 'high' ? 'Not right?' : 'Not sure about this one.'}</strong> ${r.alternatives.length ? `It could also be ${r.alternatives.map(a => `<button class="link" data-act="alt" data-v="${esc(a)}">${esc(a)}</button>`).join(', ')}. Tap one to switch. ` : ''}A close-up of a leaf or flower usually settles it.<div class="actions" style="margin-bottom:0"><label class="btn ghost small" style="cursor:pointer">${ico('cam')}Add a close-up and check again<input class="vh" type="file" accept="image/*" capture="environment" data-file="reshot"></label></div></div>`}
     <label class="f"><span>Name</span><input class="field" data-bind="name" value="${esc(d.name || (r.manual ? '' : r.commonName))}" placeholder="For example Monstera, or Big fern in the lounge"></label>
     ${r.manual ? `<label class="f"><span>What to feed it (optional)</span><input class="field" data-bind="feedWhat" value="${esc(d.feedWhat || '')}" placeholder="For example Balanced liquid houseplant feed at half strength"></label>` : ''}
     <label class="f"><span>${where}</span><input class="field" data-bind="spot" value="${esc(d.spot)}" list="spots">${spots.length ? `<datalist id="spots">${spots.map(s => `<option value="${esc(s)}">`).join('')}</datalist>` : ''}</label>
@@ -1226,7 +1412,7 @@ async function savePlant() {
   const w = {today:t, '3':addDays(t, -3), '7':addDays(t, -7)}[d.lastWater]; if (w) last.water = w;
   const f = {recent:addDays(t, -10), month:addDays(t, -35)}[d.lastFeed]; if (f) last.feed = f;
   last.refresh = t; last.prune = t;
-  const {manual, alternatives, ...plan} = r;
+  const {manual, guide, alternatives, ...plan} = r;
   if (manual && d.feedWhat && d.feedWhat.trim()) plan.feed = {what:d.feedWhat.trim(), fromSupplies:''};
   const p = {...plan, id:newId(), name:(d.name || r.commonName).trim(), location:d.loc, exposed:d.loc === 'outdoor' && d.exposed !== 'no', spot:d.spot.trim(), thumb:d.shots[0] ? d.shots[0].thumb : '', last, history:[], notes:'', createdAt:Date.now(), planAt:Date.now()};
   const shots = d.shots.slice();
@@ -1647,7 +1833,7 @@ function bindTarget() {
 }
 function onInput(e) {
   const el = e.target;
-  if (el.dataset.bind) { const t = bindTarget(); if (t) t[el.dataset.bind] = el.value; if (sheet && sheet.kind === 'add' && draft.step === 1 && e.type === 'input') { const b = $('[data-act="identify"]'); if (b) b.disabled = !(draft.shots.length || draft.hint.trim() || draft.name.trim()); } }
+  if (el.dataset.bind) { const t = bindTarget(); if (t) t[el.dataset.bind] = el.value; if (!AI && draft && draft.step === 1 && el.dataset.bind === 'hint') { if (e.type === 'input') $('#guide').innerHTML = guideHTML(); return; } if (sheet && sheet.kind === 'add' && draft.step === 1 && e.type === 'input') { const b = $('[data-act="identify"]'); if (b) b.disabled = !(draft.shots.length || draft.hint.trim() || draft.name.trim()); } }
   if (el.dataset.tb) {
     const tasks = sheet.kind === 'add' ? draft.result.tasks : pv.edit.tasks;
     const [i, f] = el.dataset.tb.split(':'); const tk = tasks[+i]; if (!tk) return;
@@ -1681,7 +1867,7 @@ document.addEventListener('change', async e => {
     if ((el.dataset.file === 'addshot' || el.dataset.file === 'reshot') && draft) {
       if (draft.shots.length >= 3) draft.shots.pop();
       draft.shots.push(ph);
-      if (!AI) { if (draft.step === 1) { draft.result = manualPlan(''); draft.step = 2; } renderSheet(); }
+      if (!AI) renderSheet();
       else if (!draft.busy) runIdentify(); else renderSheet();
     }
     if (el.dataset.file === 'healthshot' && pv) { pv.health.shot = ph; renderSheet(); }
@@ -1766,7 +1952,9 @@ const ACT = {
   savesettings:async () => { const {routine, ...rest} = setDraft; S.settings = {...S.settings, ...rest}; const lr = latestRoutine(); if (JSON.stringify(routine) !== JSON.stringify(lr.routine)) pushRoutine(lr.from > today() ? lr.from : today(), routine); if (S.settings.lat == null) S.autoHold = null; closeSheet(); await save(() => Store.putGarden(), 'Settings saved'); weatherSync(true); },
   identify:() => runIdentify(),
   stop:() => { if (aiCtl) aiCtl.abort(); },
-  manual:() => { draft.result = manualPlan(draft.name || draft.hint); draft.step = 2; renderSheet(); $('#sheet').scrollTop = 0; },
+  pickguide:b => { draft.result = guidePlan(b.dataset.v); draft.name = ''; draft.step = 2; renderSheet(); $('#sheet').scrollTop = 0; },
+  allguide:() => { draft.allGuide = true; renderSheet(); },
+  manual:() => { if (!AI) draft.name = draft.hint.trim(); draft.result = manualPlan(draft.name || draft.hint); draft.step = 2; renderSheet(); $('#sheet').scrollTop = 0; },
   alt:b => { draft.hint = b.dataset.v; runIdentify(); },
   typename:() => { draft.typeName = true; renderSheet(); setTimeout(() => { const el = $('#sheet [data-bind="hint"]'); if (el) el.focus(); }, 30); },
   addback:() => { draft.step = 1; renderSheet(); },
