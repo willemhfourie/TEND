@@ -157,6 +157,8 @@ textarea.field{min-height:96px;resize:vertical}
 .sgroups{margin:20px 0 8px;border-top:1px solid var(--line)}
 .srow{width:100%;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 2px;border-bottom:1px solid var(--line);font-size:21px;font-weight:650;letter-spacing:-.015em;text-align:left}
 .srow span{display:flex;align-items:center;gap:8px}
+.srow .cnt{font-size:16px;font-weight:500;color:var(--mute);letter-spacing:0;white-space:nowrap}
+.plain{list-style:none;margin:6px 0 4px;padding:0;font-size:15px}.plain li{display:flex;justify-content:space-between;gap:14px;padding:5px 2px}.plain span:last-child{white-space:nowrap}
 .srow.ok{color:var(--leaf)}
 .sbody{padding:2px 0 14px;border-bottom:1px solid var(--line)}
 .sbody .rows{border-top:0}
@@ -577,9 +579,19 @@ function doneRange(type, D) {
 function done(p, type, D) { const {lo, hi} = doneRange(type, D); return doneDates(p, type).some(x => x > lo && x <= hi); }
 function monthIdx(s) { const x = parse(s); return x.getFullYear() * 12 + x.getMonth(); }
 function createdDay(p) { return p.createdAt ? ymd(new Date(p.createdAt)) : null; }
+// A plant joins a watering day only when its own interval is (nearly) up, so succulents sit out most Saturdays.
+function waterDue(p, D, last) {
+  const iv = intervalAt(routineTask(p, 'water'), D);
+  return iv > 0 && (!last || diffDays(last, D) >= iv - 2);
+}
 function inRound(p, type, D) {
   const tk = routineTask(p, type); if (!tk) return false;
   const c = createdDay(p); if (c && windowOf(type, D).hi < c) return false;
+  if (type === 'water') {
+    if (done(p, 'water', D)) return true;
+    const {lo} = doneRange('water', D);
+    return waterDue(p, D, doneDates(p, 'water').filter(x => x <= lo).sort().pop());
+  }
   if (type === 'clean') {
     if (done(p, 'clean', D)) return true;
     const m = Math.max(1, Math.round(num(tk.warmDays) / 30));
@@ -607,8 +619,10 @@ function roundComplete(D) {
 }
 function routineOcc(p, task, end) {
   const t = today(), out = [], stop = end < addDays(t, 200) ? end : addDays(t, 200);
+  const water = task.type === 'water'; let last = water ? lastDone(p, 'water') : null;
   for (let d = t; d <= stop; d = addDays(d, 1)) {
-    if (!tasksOn(d).includes(task.type) || !inRound(p, task.type, d) || done(p, task.type, d)) continue;
+    if (!tasksOn(d).includes(task.type) || done(p, task.type, d) || !(water ? waterDue(p, d, last) : inRound(p, task.type, d))) continue;
+    last = d;
     out.push({plant:p, task, date:d, origDate:d, overdue:false, extra:false, stretched:false, iv:intervalAt(task, d) || 7, held:false});
   }
   return out;
@@ -639,7 +653,7 @@ function nextPhotoDay(end) {
 function photoBlockToday(D) {
   const ps = photoRound(D); if (!ps.length) return '';
   const open = !!S.openTypes.photo;
-  let h = `<button class="srow" data-act="togglestat" data-type="photo" aria-expanded="${open}"><span>${ps.length} ${ps.length === 1 ? 'needs' : 'need'} a new photo</span>${ico(open ? 'down' : 'right')}</button>`;
+  let h = `${jobRow('photo', 'Take a new photo', ps.length, open)}`;
   if (open) h += `<div class="sbody"><p class="small muted" style="margin:12px 0">Use the same spot, angle and daylight as last time, so changes are easy to see.</p><ul class="rows">${ps.map(p => { const l = lastPhoto(p); return `<li class="row"><button class="main" data-act="open" data-id="${p.id}">${p.thumb ? `<img class="thumb" src="${p.thumb}" alt="">` : `<span class="thumb">${initial(p)}</span>`}<span class="txt"><span class="t">${esc(p.name)}</span><span class="s">${esc(p.spot || (p.location === 'indoor' ? 'Indoor' : 'Outdoor'))}, ${l ? `last photo ${longDate(l)}` : 'no photo yet'}</span></span></button><label class="check cam" aria-label="Take a photo of ${esc(p.name)}">${ico('cam')}<input class="vh" type="file" accept="image/*" capture="environment" data-file="roundphoto" data-id="${p.id}"></label></li>`; }).join('')}</ul><div class="actions" style="margin:12px 0 4px"><button class="btn ghost small" data-act="skipphotos">Skip until next time</button></div></div>`;
   return h;
 }
@@ -855,7 +869,10 @@ function ringFor(p) {
 }
 function careSummary(p) {
   const todo = careState(p).filter(x => !x.done).map(x => x.tp);
-  if (!todo.length) return {ok:true, text:'All cared for'};
+  if (!todo.length) {
+    const w = routineTask(p, 'water'), n = w && projectTask(p, w, addDays(today(), 60))[0];
+    return {ok:true, text:n ? `Next water ${fmtDay(n.date).toLowerCase() === 'today' ? 'today' : fmtDay(n.date)}` : 'All cared for'};
+  }
   const words = {water:'water', feed:'feed', clean:'leaf clean'};
   const w = todo.map(x => words[x]);
   return {ok:false, text:'Needs ' + (w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w[w.length - 1] : w[0])};
@@ -875,7 +892,7 @@ function rowHTML(o) {
     const have = supplyMatch(p.feed.fromSupplies);
     feedLine = `<span class="how">${esc(p.feed.what)}${have ? `<br><span class="have">Use your ${esc(have.name)}</span>` : ''}</span>`;
   }
-  if (tk.type === 'refresh' || tk.type === 'prune' || tk.type === 'treat') bits.push(esc(tk.type === 'treat' ? (tk.issue.name + (tk.issue.treatment ? ', ' + tk.issue.treatment : '')) : tk.label));
+  if (tk.type === 'refresh' || tk.type === 'treat') bits.push(esc(tk.type === 'treat' ? (tk.issue.name + (tk.issue.treatment ? ', ' + tk.issue.treatment : '')) : tk.label));
   if (o.extra) bits.push('extra day, needs more than your care days');
   return `<li class="row"><button class="main" data-act="open" data-id="${p.id}">${p.thumb ? `<img class="thumb" src="${p.thumb}" alt="">` : `<span class="thumb">${initial(p)}</span>`}<span class="txt"><span class="t">${esc(p.name)}</span><span class="s">${bits.join(', ')}</span>${feedLine}</span></button><button class="check" data-act="done" data-id="${p.id}" data-type="${tk.type}"${tk.issue ? ` data-issue="${tk.issue.id}"` : ''} aria-label="${DONE[tk.type]} ${esc(p.name)}">${ico('check')}</button></li>`;
 }
@@ -887,10 +904,38 @@ function checkRow(p, tp, D) {
   let extra = '';
   if (!isDone && tp === 'water' && l) {
     const iv = intervalAt(routineTask(p, 'water'), D);
-    if (iv >= 10 && diffDays(l, D) < iv * 0.7) extra = `<span class="how muted">Probably doesn’t need it yet; likes water about every ${iv} days.</span>`;
+    if (iv > 0 && iv <= 5) extra = `<span class="how muted">Thirsty: likes water about every ${iv} days, so check the soil midweek too.</span>`;
   }
   if (!isDone && tp === 'feed' && p.feed && p.feed.what) extra = `<span class="how">${esc(p.feed.what)}</span>`;
   return `<li class="row${isDone ? ' isdone' : ''}"><button class="main" data-act="open" data-id="${p.id}">${p.thumb ? `<img class="thumb" src="${p.thumb}" alt="">` : `<span class="thumb">${initial(p)}</span>`}<span class="txt"><span class="t">${esc(p.name)}</span><span class="s">${bits.join(', ')}</span>${extra}</span></button><button class="check${isDone ? ' on' : ''}" data-act="tick" data-id="${p.id}" data-type="${tp}" data-round="${D}" aria-pressed="${isDone}" aria-label="${isDone ? 'Undo' : DONE[tp]} ${esc(p.name)}">${ico('check')}</button></li>`;
+}
+function jobRow(type, label, n, open) {
+  return `<button class="srow${n ? '' : ' ok'}" data-act="togglestat" data-type="${type}" aria-expanded="${open}"><span>${n ? '' : ico('check')}${label}</span><span class="cnt">${n ? `${n} ${n === 1 ? 'plant' : 'plants'}` : 'Done'}${ico(open ? 'down' : 'right')}</span></button>`;
+}
+function notDueYet(D) {
+  const ps = S.plants.filter(p => routineTask(p, 'water') && !inRound(p, 'water', D)); if (!ps.length) return '';
+  const end = addDays(D, 60);
+  return `<h3 class="sec2">Not due yet</h3><ul class="plain">${ps.map(p => { const n = projectTask(p, routineTask(p, 'water'), end)[0]; return `<li><span>${esc(p.name)}</span><span class="muted">${n ? esc(fmtDay(n.date)) : 'Later'}</span></li>`; }).join('')}</ul>`;
+}
+// Pruning, repotting, mowing and treatments, in the same list as the routine jobs.
+const JOB = {prune:'Check for pruning', refresh:'Repot', mow:'Mow', treat:'Treat a problem'};
+function otherDue(D) { return projectAll(D).filter(o => (!ROUTINE.includes(o.task.type) || o.task.issue) && o.date <= D); }
+function otherJobs(D) {
+  const all = otherDue(D);
+  return ORDER.filter(tp => JOB[tp]).map(tp => {
+    const seen = new Set(), g = all.filter(o => { const k = o.plant.id + (o.task.issue ? o.task.issue.id : ''); if (o.task.type !== tp || seen.has(k)) return false; seen.add(k); return true; });
+    if (!g.length) return '';
+    const open = !!S.openTypes[tp];
+    let h = jobRow(tp, JOB[tp], new Set(g.map(o => o.plant.id)).size, open);
+    if (open) h += `<div class="sbody">${tp === 'prune' ? '<p class="small muted" style="margin:12px 0">Cut off yellow, damaged or leggy growth. Nothing to cut? Just tick it off.</p>' : ''}<ul class="rows">${g.map(rowHTML).join('')}</ul>${g.length > 1 ? `<div class="actions" style="margin:12px 0 4px"><button class="btn small" data-act="otherall" data-type="${tp}" data-round="${D}">Mark all ${g.length} done</button></div>` : ''}</div>`;
+    return h;
+  }).join('');
+}
+// The next care days, with how many plants each job is really for.
+function comingUp(D) {
+  const by = {}; projectAll(addDays(D, 35)).forEach(o => { if (o.date > D) { const x = by[o.date] = by[o.date] || {}; (x[o.task.type] = x[o.task.type] || new Set()).add(o.plant.id); } });
+  const days = Object.keys(by).sort().slice(0, 3); if (!days.length) return '';
+  return `<h2 class="sec">Coming up</h2><ul class="rows">${days.map(d => `<li class="row"><button class="main" data-act="gotoday" data-date="${d}"><span class="txt"><span class="t">${WDL[dow(d)]} ${longDate(d)}</span><span class="s" style="white-space:normal">${ORDER.filter(tp => by[d][tp]).map(tp => `${LABEL[tp]} ${by[d][tp].size}`).join(', ')}</span></span></button>${ico('right')}</li>`).join('')}</ul>`;
 }
 function renderToday() {
   const t = today();
@@ -903,41 +948,33 @@ function renderToday() {
   if (cur && (cur === t || (!roundComplete(cur) && diffDays(cur, t) <= 3))) focus = cur;
   else {
     let d = careDayAfter(addDays(t, -1));
-    for (let i = 0; d && i < 10 && roundComplete(d); i++) { covered.push(d); d = careDayAfter(d); }
+    for (let i = 0; d && i < 10 && roundComplete(d); i++) { if (tasksOn(d).some(tp => ROUTINE.includes(tp) && S.plants.some(p => done(p, tp, d)))) covered.push(d); d = careDayAfter(d); }
     focus = d || careDayAfter(addDays(t, -1));
   }
   if (!focus) return head('All clear', 'No care days planned. Add one in the calendar.', true) + weatherBlock();
   const fd = parse(focus);
   const types = ORDER.filter(tp => ROUTINE.includes(tp) && tasksOn(focus).includes(tp));
   const groups = types.map(tp => { const ps = S.plants.filter(p => inRound(p, tp, focus)).sort((a, b) => (done(a, tp, focus) - done(b, tp, focus)) || a.name.localeCompare(b.name)); return {tp, ps, n:ps.filter(p => done(p, tp, focus)).length}; }).filter(g => g.ps.length);
-  const NEED = {water:'watering', feed:'feeding', clean:'leaf cleaning'};
   const hero = focus === t ? 'Today' : WDL[fd.getDay()];
-  const sub = focus === t ? `${longDate(t)}.` : focus < t ? `Last care day, ${longDate(focus)}.` : `Next care day, ${longDate(focus)}. You can tick things off early.`;
+  const sub = focus === t ? `${WDL[fd.getDay()]} ${longDate(t)}. Tap a job to see its plants.` : focus < t ? `Last care day, ${longDate(focus)}.` : `Next care day, ${longDate(focus)}. You can tick things off early.`;
   let html = head(hero, sub, true);
   if (covered.length) html += `<p class="note">${covered.map(d => `${WDL[dow(d)]} ${longDate(d)}`).join(' and ')} ${covered.length === 1 ? 'is' : 'are'} already covered by what you’ve done this week.</p>`;
   if (S.openFor !== focus) { S.openFor = focus; S.openTypes = {}; S.showDone = {}; }
   html += `<div class="sgroups">${groups.map(g => {
     const pending = g.ps.filter(p => !done(p, g.tp, focus)), dn = g.ps.filter(p => done(p, g.tp, focus));
     const open = !!S.openTypes[g.tp];
-    const label = pending.length ? `${pending.length} ${pending.length === 1 ? 'needs' : 'need'} ${NEED[g.tp]}` : `${ico('check')}All ${g.ps.length} ${PAST[g.tp]}`;
-    let h = `<button class="srow${pending.length ? '' : ' ok'}" data-act="togglestat" data-type="${g.tp}" aria-expanded="${open}"><span>${label}</span>${ico(open ? 'down' : 'right')}</button>`;
+    let h = jobRow(g.tp, LABEL[g.tp], pending.length, open);
     if (open) {
       h += `<div class="sbody">`;
       if (pending.length) h += `<ul class="rows">${pending.map(p => checkRow(p, g.tp, focus)).join('')}</ul>${pending.length > 1 ? `<div class="actions" style="margin:12px 0 4px"><button class="btn small" data-act="tickall" data-type="${g.tp}" data-round="${focus}">Mark all ${pending.length} done</button></div>` : ''}`;
       if (dn.length) h += S.showDone[g.tp] ? `<h3 class="sec2">Done</h3><ul class="rows">${dn.map(p => checkRow(p, g.tp, focus)).join('')}</ul><p><button class="link" data-act="toggledone" data-type="${g.tp}">Hide done</button></p>` : `<p><button class="link" data-act="toggledone" data-type="${g.tp}">Show ${dn.length} done</button></p>`;
+      if (g.tp === 'water') h += notDueYet(focus);
       h += `</div>`;
     }
     return h;
-  }).join('')}${photoBlockToday(focus)}</div>`;
+  }).join('')}${otherJobs(focus)}${photoBlockToday(focus)}</div>`;
   html += weatherBlock();
-  const other = projectAll(focus).filter(o => (!ROUTINE.includes(o.task.type) || o.task.issue) && o.date <= focus);
-  if (other.length) html += `<h2 class="sec">Also due</h2><ul class="rows">${other.map(rowHTML).join('')}</ul>`;
-  let nx = careDayAfter(focus);
-  for (let i = 0; nx && i < 10; i++) {
-    const need = tasksOn(nx).filter(tp => S.plants.some(p => inRound(p, tp, nx) && !done(p, tp, nx)));
-    if (need.length) { html += `<p class="sub" style="margin-top:28px">After that: ${esc(fmtDay(nx))}, ${need.map(x => LABEL[x].toLowerCase()).join(', ')}.</p>`; break; }
-    nx = careDayAfter(nx);
-  }
+  html += comingUp(focus);
   return html;
 }
 function weatherBlock() {
@@ -1019,7 +1056,7 @@ function renderCalendar() {
   }
   const list = (by[sel] || []).sort((a, b) => ORDER.indexOf(a.task.type) - ORDER.indexOf(b.task.type));
   html += list.length ? ORDER.map(tp => { const g = list.filter(o => o.task.type === tp); return g.length ? `<h3 class="sec2" style="color:var(--ink)">${GROUP[tp]} <span class="muted" style="font-weight:500">(${g.length})</span></h3><ul class="rows">${g.map(rowHTML).join('')}</ul>` : ''; }).join('')
-    : `<p class="muted">${tks.length ? 'Everything for this day is already done.' : 'No jobs on this day. Tap a job above to add one.'}</p>`;
+    : `<p class="muted">${tks.length ? 'Nothing is due on this day.' : 'No jobs on this day. Tap a job above to add one.'}</p>`;
   if (nextPhotoDay(sel) === sel) { const n = photoRound(sel).length; html += `<h3 class="sec2" style="color:var(--ink)">Take new photos <span class="muted" style="font-weight:500">(${n})</span></h3><p class="muted">${n === 1 ? 'One plant is' : n + ' plants are'} due for a new photo. The list is on Today when the day comes.</p>`; }
   return html + icsNote();
 }
@@ -1247,7 +1284,10 @@ function issueFormHTML() {
   ${f.id ? `<p><button class="danger" data-act="delissue">${f.del ? 'Tap again to delete this problem' : 'Delete problem'}</button></p>` : ''}</div>`;
 }
 function cadence(tk) {
-  if (tk.type === 'water' && !tk.issue) return freqText(routineAt(today()).water);
+  if (tk.type === 'water' && !tk.issue) {
+    const x = routineAt(today()).water, iv = intervalAt(tk, today()), gap = {weekly:7, fortnightly:14, monthly:30}[x && x.freq];
+    return gap && iv > gap + 2 ? `About every ${iv} days, on a ${WDL[x.wd]}` : freqText(x);
+  }
   if (tk.type === 'feed' && !tk.issue) return freqText(routineAt(today()).feed) + (S.settings.pauseFeed !== false ? ', paused in the cool season' : '');
   if (tk.type === 'clean' && !tk.issue) { const x = routineAt(today()).clean; const m = Math.max(1, Math.round(num(tk.warmDays) / 30)); return freqText(x) + (m > 1 && x && x.freq === 'monthly' ? `, every ${m === 2 ? 'second' : m + 'th'} time` : ''); }
   if (tk.type === 'refresh') return `Every ${Math.max(1, Math.round(tk.warmDays / 30))} months`;
@@ -1296,7 +1336,7 @@ function renderPlantSheet() {
     let s = cadence(tk) + '. ';
     s += n ? (n.overdue ? `Overdue since ${fmtDay(n.origDate)}.` : `Next ${fmtRel(n.date)}.`) : 'Paused.';
     if (lastD && tk.type !== 'refresh') s += ` Last done ${fmtDay(lastD).toLowerCase()}${lastH && lastH.by && lastH.by !== S.me ? ' by ' + ((S.names[lastH.by] || '').split(' ')[0] || 'someone else') : ''}.`;
-    if (ROUTINE.includes(tk.type) && !tk.issue) { const sk = skippedCount(p, tk.type); if (sk) s += ` Skipped ${sk} ${sk === 1 ? 'time' : 'times'}.`; if (tk.type === 'water') s += ` Ideally about every ${intervalAt(tk, t)} days.`; }
+    if (ROUTINE.includes(tk.type) && !tk.issue) { const sk = skippedCount(p, tk.type); if (sk) s += ` Skipped ${sk} ${sk === 1 ? 'time' : 'times'}.`; if (tk.type === 'water' && !cadence(tk).startsWith('About')) s += ` Ideally about every ${intervalAt(tk, t)} days.`; }
     if (n && n.held) s += ' On hold for forecast rain.';
     else if (n && n.credited) s += ' Recent rain counted as watering.';
     const stretch = n && n.stretched ? `<span class="how muted">Ideally every ${n.iv} days. Your care days stretch this a little; if it starts to droop, add a care day or move it somewhere less hot.</span>` : '';
@@ -1446,7 +1486,7 @@ function renderSettings() {
   const s = setDraft;
   return `<div class="shead"><h2>Settings</h2>${closeBtn()}</div>
   <h1 class="page" style="font-size:32px">Routine</h1>
-  <p class="sub" style="margin-bottom:6px">When each job comes round. Changes start today; past days keep the routine they had. You can also change single days in the calendar.</p>
+  <p class="sub" style="margin-bottom:6px">When each job comes round. Plants that like to dry out are only listed for watering when they’re due. Changes start today; past days keep the routine they had. You can also change single days in the calendar.</p>
   <div class="plan">${ROUTINE.map(tp => { const x = s.routine[tp] || {wd:6, freq:'off'}; return `<div class="prow"><div class="pl">${LABEL[tp]}</div><div class="nums"><select class="field" style="width:auto;min-height:42px" data-rt="${tp}:freq">${FREQS.map(v => `<option value="${v}"${x.freq === v ? ' selected' : ''}>${v === 'monthly' ? 'First of the month' : freqLabel(v, x.wd)}</option>`).join('')}</select><span class="muted">on</span><select class="field" style="width:auto;min-height:42px" data-rt="${tp}:wd">${[1,2,3,4,5,6,0].map(d => `<option value="${d}"${x.wd === d ? ' selected' : ''}>${WDL[d]}</option>`).join('')}</select></div></div>`; }).join('')}</div>
   <div class="flabel" style="margin-top:18px">Pause feeding in the cool season (${s.hemisphere === 'north' ? 'October to March' : 'April to September'})</div>
   ${seg('pauseFeed', s.pauseFeed === false ? 'no' : 'yes', [['yes','Yes, recommended'],['no','No, feed all year']])}
@@ -1777,6 +1817,11 @@ const ACT = {
     if (last[tp] && last[tp] > lo && last[tp] <= hi) delete last[tp];
     await save(() => Store.putPlant({...p, last, history}));
   },
+  otherall:async b => {
+    const tp = b.dataset.type, g = otherDue(b.dataset.round).filter(o => o.task.type === tp);
+    if (tp === 'treat') await markTreated([...new Set(g.map(o => o.task.issue.id))]); else await markDone([...new Set(g.map(o => o.plant.id))], tp);
+  },
+  gotoday:b => { S.calSel = b.dataset.date; S.calMonth = b.dataset.date.slice(0, 7); S.view = 'calendar'; render(); window.scrollTo(0, 0); const h = $('h2.sec'); if (h) h.scrollIntoView(); },
   tickall:b => { const tp = b.dataset.type, D = b.dataset.round; markDone(S.plants.filter(p => inRound(p, tp, D) && !done(p, tp, D)).map(p => p.id), tp); },
   caltask:b => { const d = S.calSel || today(), tp = b.dataset.type, cur = tasksOn(d); setEdit(d, cur.includes(tp) ? cur.filter(x => x !== tp) : [...cur, tp]); persistCal(); },
   dayskip:() => { setEdit(S.calSel || today(), []); S.calMoveOpen = false; persistCal('Day skipped'); },
