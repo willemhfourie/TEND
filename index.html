@@ -274,7 +274,7 @@ const initial = p => esc((p.name || '?').trim().charAt(0).toUpperCase());
 /* ---------- state ---------- */
 const AI = false; // standalone build: no Claude runtime, so no AI features
 const DEFAULTS = {careDays:[3,6], reminderTime:'07:30', hemisphere:'south', climate:'', pets:false, lat:null, lon:null};
-const S = {settings:{...DEFAULTS}, plants:[], inventory:[], issues:[], rain:[], openTypes:{}, showDone:{}, repeatFreq:{}, calEdits:{}, calMoveOpen:false, calMoveTo:'', rainHold:null, autoHold:null, holdIgnored:null, wx:null, migrated:false, names:{}, me:null, canWrite:true, shopping:null, view:'today', calMonth:null, calSel:null, loaded:false, shopBusy:false, shopErr:''};
+const S = {settings:{...DEFAULTS}, plants:[], inventory:[], issues:[], rain:[], openTypes:{}, showDone:{}, showEach:{}, repeatFreq:{}, calEdits:{}, calMoveOpen:false, calMoveTo:'', rainHold:null, autoHold:null, holdIgnored:null, wx:null, migrated:false, names:{}, me:null, canWrite:true, shopping:null, view:'today', calMonth:null, calSel:null, loaded:false, shopBusy:false, shopErr:''};
 let sheet = null;      // {kind, ...}
 let draft = null;      // add-plant draft
 let pv = null;         // plant view state
@@ -939,6 +939,9 @@ function checkRow(p, tp, D) {
   if (!isDone && tp === 'feed' && p.feed && p.feed.what) extra = `<span class="how">${esc(p.feed.what)}</span>`;
   return `<li class="row${isDone ? ' isdone' : ''}"><button class="main" data-act="open" data-id="${p.id}">${p.thumb ? `<img class="thumb" src="${p.thumb}" alt="">` : `<span class="thumb">${initial(p)}</span>`}<span class="txt"><span class="t">${esc(p.name)}</span><span class="s">${bits.join(', ')}</span>${extra}</span></button><button class="check${isDone ? ' on' : ''}" data-act="tick" data-id="${p.id}" data-type="${tp}" data-round="${D}" aria-pressed="${isDone}" aria-label="${isDone ? 'Undo' : DONE[tp]} ${esc(p.name)}">${ico('check')}</button></li>`;
 }
+// When a job is for every plant, say so instead of listing them all.
+const ALL = {water:'Water all plants', feed:'Feed all plants', clean:'Clean all plants’ leaves'};
+const allOf = (tp, n) => ALL[tp] && n > 1 && n === S.plants.length;
 function jobRow(type, label, n, open) {
   return `<button class="srow${n ? '' : ' ok'}" data-act="togglestat" data-type="${type}" aria-expanded="${open}"><span>${n ? '' : ico('check')}${label}</span><span class="cnt">${n ? `${n} ${n === 1 ? 'plant' : 'plants'}` : 'Done'}${ico(open ? 'down' : 'right')}</span></button>`;
 }
@@ -965,7 +968,7 @@ function otherJobs(D) {
 function comingUp(D) {
   const by = {}; projectAll(addDays(D, 35)).forEach(o => { if (o.date > D) { const x = by[o.date] = by[o.date] || {}; (x[o.task.type] = x[o.task.type] || new Set()).add(o.plant.id); } });
   const days = Object.keys(by).sort().slice(0, 3); if (!days.length) return '';
-  return `<h2 class="sec">Coming up</h2><ul class="rows">${days.map(d => `<li class="row"><button class="main" data-act="gotoday" data-date="${d}"><span class="txt"><span class="t">${WDL[dow(d)]} ${longDate(d)}</span><span class="s" style="white-space:normal">${ORDER.filter(tp => by[d][tp]).map(tp => `${LABEL[tp]} ${by[d][tp].size}`).join(', ')}</span></span></button>${ico('right')}</li>`).join('')}</ul>`;
+  return `<h2 class="sec">Coming up</h2><ul class="rows">${days.map(d => `<li class="row"><button class="main" data-act="gotoday" data-date="${d}"><span class="txt"><span class="t">${WDL[dow(d)]} ${longDate(d)}</span><span class="s" style="white-space:normal">${ORDER.filter(tp => by[d][tp]).map(tp => allOf(tp, by[d][tp].size) ? ALL[tp] : `${LABEL[tp]} ${by[d][tp].size}`).join(', ')}</span></span></button>${ico('right')}</li>`).join('')}</ul>`;
 }
 function renderToday() {
   const t = today();
@@ -989,15 +992,18 @@ function renderToday() {
   const sub = focus === t ? `${WDL[fd.getDay()]} ${longDate(t)}. Tap a job to see its plants.` : focus < t ? `Last care day, ${longDate(focus)}.` : `Next care day, ${longDate(focus)}.${checkOnly(focus) ? '' : ' You can tick things off early.'}`;
   let html = head(hero, sub, true);
   if (covered.length) html += `<p class="note">${covered.map(d => `${WDL[dow(d)]} ${longDate(d)}`).join(' and ')} ${covered.length === 1 ? 'is' : 'are'} already covered by what you’ve done this week.</p>`;
-  if (S.openFor !== focus) { S.openFor = focus; S.openTypes = {}; S.showDone = {}; }
+  if (S.openFor !== focus) { S.openFor = focus; S.openTypes = {}; S.showDone = {}; S.showEach = {}; }
   html += `<div class="sgroups">${groups.map(g => {
     const pending = g.ps.filter(p => !done(p, g.tp, focus)), dn = g.ps.filter(p => done(p, g.tp, focus));
-    const open = !!S.openTypes[g.tp];
-    let h = jobRow(g.tp, LABEL[g.tp], pending.length, open);
+    const open = !!S.openTypes[g.tp], all = allOf(g.tp, pending.length), brief = all && !S.showEach[g.tp];
+    let h = jobRow(g.tp, all ? ALL[g.tp] : LABEL[g.tp], pending.length, open);
     if (open) {
       h += `<div class="sbody">`;
       if (g.tp === 'check') h += `<p class="small muted" style="margin:12px 0">These plants like water more than once a week. Push a finger about 2 cm into the soil. Dry? Water it. Damp? Leave it for now.${t > doneRange('check', focus).lo ? '' : ` You can tick these off from ${esc(fmtDay(addDays(focus, -1)))}.`}</p>`;
-      if (pending.length) h += `<ul class="rows">${pending.map(p => checkRow(p, g.tp, focus)).join('')}</ul>${g.tp !== 'check' && pending.length > 1 ? `<div class="actions" style="margin:12px 0 4px"><button class="btn small" data-act="tickall" data-type="${g.tp}" data-round="${focus}">Mark all ${pending.length} done</button></div>` : ''}`;
+      if (all) h += `<p class="small muted" style="margin:12px 0">Every one of your ${pending.length} plants is due.</p>`;
+      if (brief) h += `<div class="actions" style="margin:12px 0 4px"><button class="btn small" data-act="tickall" data-type="${g.tp}" data-round="${focus}">Mark all ${pending.length} done</button></div>`;
+      else if (pending.length) h += `<ul class="rows">${pending.map(p => checkRow(p, g.tp, focus)).join('')}</ul>${g.tp !== 'check' && pending.length > 1 ? `<div class="actions" style="margin:12px 0 4px"><button class="btn small" data-act="tickall" data-type="${g.tp}" data-round="${focus}">Mark all ${pending.length} done</button></div>` : ''}`;
+      if (all) h += `<p><button class="link" data-act="toggleeach" data-type="${g.tp}">${brief ? 'Tick off one by one' : 'Hide the list'}</button></p>`;
       if (dn.length) h += S.showDone[g.tp] ? `<h3 class="sec2">Done</h3><ul class="rows">${dn.map(p => checkRow(p, g.tp, focus)).join('')}</ul><p><button class="link" data-act="toggledone" data-type="${g.tp}">Hide done</button></p>` : `<p><button class="link" data-act="toggledone" data-type="${g.tp}">Show ${dn.length} done</button></p>`;
       if (g.tp === 'water') h += notDueYet(focus);
       h += `</div>`;
@@ -1086,7 +1092,7 @@ function renderCalendar() {
     html += `<div class="note line"><strong>Keep this going forward?</strong> Right now this change is just for ${esc(fmtDay(sel).toLowerCase())}.${rtp.map(tp => { const cur = routineAt(sel)[tp]; const f = S.repeatFreq[tp] || (cur && cur.freq !== 'off' ? cur.freq : 'weekly'); return `<div class="nums"><span style="min-width:64px;font-weight:650;color:var(--ink)">${LABEL[tp]}</span><select class="field" style="width:auto;min-height:42px" data-rf="${tp}">${['weekly','fortnightly','monthly'].map(v => `<option value="${v}"${f === v ? ' selected' : ''}>${freqLabel(v, dow(sel))}</option>`).join('')}</select></div>`; }).join('')}<div class="actions" style="margin-bottom:0"><button class="btn small" data-act="makeroutine">Make this my routine from now on</button></div></div>`;
   }
   const list = (by[sel] || []).sort((a, b) => ORDER.indexOf(a.task.type) - ORDER.indexOf(b.task.type));
-  html += list.length ? ORDER.map(tp => { const g = list.filter(o => o.task.type === tp); return g.length ? `<h3 class="sec2" style="color:var(--ink)">${GROUP[tp]} <span class="muted" style="font-weight:500">(${g.length})</span></h3><ul class="rows">${g.map(rowHTML).join('')}</ul>` : ''; }).join('')
+  html += list.length ? ORDER.map(tp => { const g = list.filter(o => o.task.type === tp); if (!g.length) return ''; const all = allOf(tp, new Set(g.map(o => o.plant.id)).size), show = !all || S.showEach['day-' + tp]; return `<h3 class="sec2" style="color:var(--ink)">${all ? ALL[tp] : GROUP[tp]} <span class="muted" style="font-weight:500">(${g.length})</span></h3>${show ? `<ul class="rows">${g.map(rowHTML).join('')}</ul>` : ''}${all ? `<p><button class="link" data-act="toggleeach" data-type="day-${tp}">${show ? 'Hide the list' : 'Show each plant'}</button></p>` : ''}`; }).join('')
     : `<p class="muted">${tks.length ? 'Nothing is due on this day.' : 'No jobs on this day. Tap a job above to add one.'}</p>`;
   if (nextPhotoDay(sel) === sel) { const n = photoRound(sel).length; html += `<h3 class="sec2" style="color:var(--ink)">Take new photos <span class="muted" style="font-weight:500">(${n})</span></h3><p class="muted">${n === 1 ? 'One plant is' : n + ' plants are'} due for a new photo. The list is on Today when the day comes.</p>`; }
   return html + icsNote();
@@ -2017,6 +2023,7 @@ const ACT = {
   calday:b => { S.calSel = b.dataset.date; S.calMoveOpen = false; S.calMoveTo = ''; S.repeatFreq = {}; render(); },
   skipphotos:async () => { const was = S.settings.photoSkip || null; S.settings = {...S.settings, photoSkip:today()}; await save(() => Store.putGarden()); toast('Photos skipped. Tend will ask again in 3 months.', async () => { S.settings = {...S.settings, photoSkip:was}; await save(() => Store.putGarden()); }); },
   togglestat:b => { S.openTypes = {...S.openTypes, [b.dataset.type]:!S.openTypes[b.dataset.type]}; render(); },
+  toggleeach:b => { S.showEach = {...S.showEach, [b.dataset.type]:!S.showEach[b.dataset.type]}; render(); },
   toggledone:b => { S.showDone = {...S.showDone, [b.dataset.type]:!S.showDone[b.dataset.type]}; render(); },
   makeroutine:() => {
     const d = S.calSel || today();
